@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Second-Order ODE — Triple Variant (Phase + det X)</title>
+<style>
+  :root { --bg:#fff; --fg:#111; --muted:#666; --panel:#f7f7f7; --panel-border:#e5e5e5;
+          --blue:#1f77b4; --red:#d62728; --green:#2ca02c; }
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,"Noto Sans";}
+  header{padding:12px 16px;border-bottom:1px solid var(--panel-border);
+    display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  header h1{font-size:18px;margin:0 12px 0 0}
+  .controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button,input[type="number"],input[type="range"]{font:inherit;padding:6px 10px;
+    border:1px solid var(--panel-border);border-radius:8px;background:#fff}
+  button{cursor:pointer}
+  .presets button{background:#f1f5ff;border-color:#dbe7ff}
+  .note{color:var(--muted);font-size:13px}
+  .grid{display:grid;gap:14px;padding:14px;grid-template-columns:repeat(3,minmax(300px,1fr))}
+  .col{display:grid;gap:12px;grid-template-rows:auto auto auto}
+  .card{background:var(--panel);border:1px solid var(--panel-border);border-radius:12px;padding:10px}
+  .card h3{margin:0 0 8px 0;font-size:16px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;margin-top:6px}
+  label{font-size:13px;color:var(--muted)}
+  .eq{margin-top:8px;font-size:15px}
+  .eq .mono{font-variant-numeric: tabular-nums}
+  .eq .eq-text{font-weight:700; font-size:clamp(18px, 2.2vw, 26px); line-height:1.2; display:inline-block}
+
+  /* canvases + aside info */
+  .pane{display:grid;grid-template-columns:1fr 220px;gap:10px;align-items:start}
+  canvas{width:100%;height:auto;border-radius:8px;background:#fff;display:block;border:1px solid var(--panel-border)}
+  .aside{background:#fff;border:1px solid var(--panel-border);border-radius:10px;padding:10px}
+  .aside h4{margin:0 0 8px 0;font-size:13px;font-weight:700}
+  .aside .kv{font-size:13px;line-height:1.45;display:grid;grid-template-columns:auto 1fr;gap:4px 8px}
+  .aside .kv b{color:#444}
+  .aside .mono{font-variant-numeric: tabular-nums}
+  .aside .tag{display:inline-block;padding:2px 6px;border-radius:999px;font-size:12px;margin-top:6px;background:#f3f6ff}
+  .legend{font-size:12px;color:var(--muted);display:flex;gap:12px;align-items:center;margin-top:6px}
+  .chip{display:inline-block;width:14px;height:4px;border-radius:2px}
+  .chip.dash{border-bottom:2px dashed currentColor;height:0;width:18px}
+
+  /* axes labels */
+  .center{text-align:center}.muted{color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Second-Order ODE: Phase Plane + det&nbsp;X(t) — Triple Variant</h1>
+  <div class="controls">
+    <button id="playPause">⏸ Pause</button>
+    <button id="resetAll">↺ Reset</button>
+    <span class="note">Click a phase plane to set (y(0), y'(0)).</span>
+  </div>
+  <div class="controls presets">
+    <span>Presets:</span>
+    <button data-p1="0.6" data-q1="1.0" data-p2="3.0" data-q2="1.0" data-p3="2.0" data-q3="1.0">Underdamped / Overdamped / Critical</button>
+    <button data-p1="0.6" data-q1="1.0" data-p2="3.0" data-q2="1.0" data-p3="0.6" data-q3="-1.0">Underdamped / Overdamped / Saddle</button>
+    <button data-p1="0.0" data-q1="1.0" data-p2="2.0" data-q2="1.0" data-p3="3.0" data-q3="1.0">Undamped / Critical / Overdamped</button>
+  </div>
+  <div class="controls">
+    <label>Duration t<sub>max</sub> <input id="tMax" type="number" step="1" min="4" max="60" value="10"></label>
+    <label>dt <input id="dt" type="number" step="0.005" min="0.005" max="0.1" value="0.04"></label>
+    <label>FPS <input id="fps" type="number" step="1" min="5" max="60" value="24"></label>
+  </div>
+</header>
+
+<main class="grid" id="grid"></main>
+<footer class="center muted" style="padding:10px 0 20px;">Built with vanilla JS + Canvas. No external libraries. ©</footer>
+
+<script>
+/* ===== settings ===== */
+const AUTOPLAY = true;
+
+/* ===== utils ===== */
+const dpr=Math.max(1,window.devicePixelRatio||1);
+function makeHiDPICanvas(w,h){const c=document.createElement('canvas');c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);c.style.width=w+'px';c.style.height=h+'px';const ctx=c.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);return {canvas:c,ctx};}
+function toPix(x,y,w,h,xMin,xMax,yMin,yMax){const px=(x-xMin)/(xMax-xMin)*w;const py=h-(y-yMin)/(yMax-yMin)*h;return [px,py];}
+function fromPix(px,py,w,h,xMin,xMax,yMin,yMax){const x=xMin+(px/w)*(xMax-xMin);const y=yMin+((h-py)/h)*(yMax-yMin);return [x,y];}
+function fmt(x,n=3){return (Math.abs(x)<1e-12?0:x).toFixed(n)}
+function fmtCoeff(c, sym){const s=(c>=0? " + " : " - ");const a=Math.abs(c);const aStr=(Math.abs(a-1)<1e-12 && (sym==="y\u2032"||sym==="y"))?"":(a.toFixed(2)+" ");return s+aStr+sym;}
+function eqString(p,q){let s="y\u2033"; if(Math.abs(p)>1e-12) s+=fmtCoeff(p,"y\u2032"); if(Math.abs(q)>1e-12) s+=fmtCoeff(q,"y"); return s+" = 0";}
+function classify(p,q){
+  const D=p*p-4*q, tr=-p, det=q, eps=1e-12;
+  let type="", stab="";
+  if(det<0){ type="Saddle"; stab="unstable"; }
+  else if (Math.abs(D)<eps) { type="Critical node"; stab=(tr<0?"stable":(tr>0?"unstable":"neutral")); }
+  else if (D>0) { type="Node (overdamped)"; stab=(tr<0?"stable":"unstable"); }
+  else { // D<0
+    if (Math.abs(tr)<eps) { type="Center"; stab="neutral"; }
+    else { type="Focus (underdamped)"; stab=(tr<0?"stable":"unstable"); }
+  }
+  return {D,tr,det,type,stab};
+}
+
+/* === Basis solutions text === */
+function basisText(p,q){
+  const D=p*p-4*q;
+  if(D>1e-12){
+    const s=Math.sqrt(D), l1=(-p+s)/2, l2=(-p-s)/2;
+    return {
+      y1:`e<sup>${fmt(l1)} t</sup>`,
+      y2:`e<sup>${fmt(l2)} t</sup>`
+    };
+  } else if (Math.abs(D)<=1e-12){
+    const l=-p/2;
+    return {
+      y1:`e<sup>${fmt(l)} t</sup>`,
+      y2:`t · e<sup>${fmt(l)} t</sup>`
+    };
+  } else {
+    const alpha=-p/2, beta=Math.sqrt(-D)/2;
+    return {
+      y1:`e<sup>${fmt(alpha)} t</sup> · cos(${fmt(beta)} t)`,
+      y2:`e<sup>${fmt(alpha)} t</sup> · sin(${fmt(beta)} t)`
+    };
+  }
+}
+
+/* ===== ODE core ===== */
+function F(p,q,x){const y=x[0],v=x[1];return [v,-p*v-q*y];}
+function rk4(p,q,x,h){const k1=F(p,q,x);const k2=F(p,q,[x[0]+.5*h*k1[0],x[1]+.5*h*k1[1]]);const k3=F(p,q,[x[0]+.5*h*k2[0],x[1]+.5*h*k2[1]]);const k4=F(p,q,[x[0]+h*k3[0],x[1]+h*k3[1]]);return [x[0]+(h/6)*(k1[0]+2*k2[0]+2*k3[0]+k4[0]),x[1]+(h/6)*(k1[1]+2*k2[1]+2*k3[1]+k4[1])];}
+function integrate(p,q,x0,tMax,dt){const n=Math.floor(tMax/dt)+1;const t=new Float64Array(n),yy=new Float64Array(n),vv=new Float64Array(n);let x=[x0[0],x0[1]];for(let i=0;i<n;i++){t[i]=i*dt;yy[i]=x[0];vv[i]=x[1];x=rk4(p,q,x,dt);}return {t,yy,vv};}
+function fundamentalDet(p,q,tMax,dt){const c1=integrate(p,q,[1,0],tMax,dt),c2=integrate(p,q,[0,1],tMax,dt);const n=c1.t.length,detNum=new Float64Array(n),detPred=new Float64Array(n);const det0=c1.yy[0]*c2.vv[0]-c1.vv[0]*c2.yy[0];for(let i=0;i<n;i++){detNum[i]=c1.yy[i]*c2.vv[i]-c1.vv[i]*c2.yy[i];detPred[i]=det0*Math.exp(-p*c1.t[i]);}return {t:c1.t,detNum,detPred};}
+
+/* ===== drawing ===== */
+function clear(ctx,w,h){ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);}
+function drawAxes(ctx,w,h,xMin,xMax,yMin,yMax,xLabel,yLabel){
+  ctx.save();
+  ctx.strokeStyle='#e5e5e5'; ctx.strokeRect(0,0,w,h);
+  ctx.strokeStyle='#ddd'; ctx.beginPath();
+  const ticks=8;
+  for(let i=1;i<ticks;i++){const x=i/ticks*w; ctx.moveTo(x,0); ctx.lineTo(x,h);}
+  for(let j=1;j<ticks;j++){const y=j/ticks*h; ctx.moveTo(0,y); ctx.lineTo(w,y);}
+  ctx.stroke();
+  ctx.fillStyle='#444'; ctx.font='bold 13px system-ui, sans-serif'; ctx.textAlign='center';
+  ctx.fillText(xLabel, w/2, h-8);
+  ctx.save(); ctx.translate(14, h/2); ctx.rotate(-Math.PI/2); ctx.fillText(yLabel, 0, 0); ctx.restore();
+  ctx.restore();
+}
+function drawField(ctx,w,h,p,q,yMin,yMax,vMin,vMax,density=18,col='#7f7f7f'){
+  ctx.save(); ctx.strokeStyle=col; ctx.globalAlpha=.85;
+  const cols=density,rows=density;
+  for(let i=0;i<cols;i++){for(let j=0;j<rows;j++){
+    const y=yMin+i/(cols-1)*(yMax-yMin), v=vMin+j/(rows-1)*(vMax-vMin);
+    const dy=v, dv=-p*v-q*y; const len=Math.hypot(dy,dv); if(len<1e-6) continue;
+    const nx=dy/len, ny=dv/len; const [px,py]=toPix(y,v,w,h,yMin,yMax,vMin,vMax);
+    const L=10,x2=px+nx*L,y2=py-ny*L; ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(x2,y2); ctx.stroke();
+    const ah=4,ang=Math.atan2(-ny,nx); ctx.beginPath();
+    ctx.moveTo(x2,y2); ctx.lineTo(x2-ah*Math.cos(ang-.5), y2-ah*Math.sin(ang-.5));
+    ctx.lineTo(x2-ah*Math.cos(ang+.5), y2-ah*Math.sin(ang+.5));
+    ctx.closePath(); ctx.fillStyle=col; ctx.fill();
+  }} ctx.restore();
+}
+function drawNull(ctx,w,h,p,q,yMin,yMax,vMin,vMax){
+  ctx.save(); ctx.strokeStyle='#999'; ctx.setLineDash([6,4]); ctx.lineWidth=1;
+  let [x1,y1]=toPix(yMin,0,w,h,yMin,yMax,vMin,vMax),[x2,y2]=toPix(yMax,0,w,h,yMin,yMax,vMin,vMax);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  if(Math.abs(p)>1e-12){const v_of_y=y=>-(q/p)*y;
+    const [xa,ya]=toPix(yMin,v_of_y(yMin),w,h,yMin,yMax,vMin,vMax),[xb,yb]=toPix(yMax,v_of_y(yMax),w,h,yMin,yMax,vMin,vMax);
+    ctx.beginPath(); ctx.moveTo(xa,ya); ctx.lineTo(xb,yb); ctx.stroke();}
+  ctx.setLineDash([]); ctx.restore();
+}
+
+/* === NEW: draw eigen-direction lines y'=lambda y === */
+function drawEigenlines(ctx, w, h, p, q, yMin, yMax, vMin, vMax, color) {
+  const D = p*p - 4*q;
+  if (D < -1e-12) return;           // no real eigendirections (focus/center)
+  ctx.save();
+  ctx.lineWidth = 2.3;
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.95;
+
+  function lineForLambda(lambda) {
+    const y1 = yMin, v1 = lambda * yMin;
+    const y2 = yMax, v2 = lambda * yMax;
+    const [x1, ypix1] = toPix(y1, v1, w, h, yMin, yMax, vMin, vMax);
+    const [x2, ypix2] = toPix(y2, v2, w, h, yMin, yMax, vMin, vMax);
+    // unstable if lambda>0 (grows); stable if lambda<0 (decays)
+    if (lambda > 0) ctx.setLineDash([10, 7]); else ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(x1, ypix1); ctx.lineTo(x2, ypix2); ctx.stroke();
+  }
+
+  if (Math.abs(D) <= 1e-12) {
+    const lambda = -p/2;
+    lineForLambda(lambda);
+  } else {
+    const s = Math.sqrt(D);
+    lineForLambda((-p + s)/2);
+    lineForLambda((-p - s)/2);
+  }
+  ctx.restore();
+}
+
+function polyline(ctx,xs,ys,count,w,h,xMin,xMax,yMin,yMax,color,dash=null,width=2){
+  if(count<2)return; ctx.save(); ctx.strokeStyle=color; ctx.lineWidth=width; if(dash) ctx.setLineDash(dash);
+  ctx.beginPath(); let [px,py]=toPix(xs[0],ys[0],w,h,xMin,xMax,yMin,yMax); ctx.moveTo(px,py);
+  for(let i=1;i<count;i++){[px,py]=toPix(xs[i],ys[i],w,h,xMin,xMax,yMin,yMax); ctx.lineTo(px,py);} ctx.stroke(); ctx.setLineDash([]); ctx.restore();
+}
+
+/* ===== Column component ===== */
+function Column(parent,{label,color,p,q}){
+  const col=document.createElement('section'); col.className='col';
+
+  // Controls
+  const ctl=document.createElement('div'); ctl.className='card';
+  ctl.innerHTML=`<h3>${label} — parameters</h3>
+  <div class="row"><label>p <input type="number" step="0.1" value="${p}" class="p-input"></label>
+  <label>q <input type="number" step="0.1" value="${q}" class="q-input"></label></div>
+  <div class="row"><label>Phase grid <input type="range" min="12" max="28" step="1" value="20" class="grid-input"></label>
+  <label>Color <input type="color" value="${color}" class="color-input"></label></div>
+  <div class="eq"><strong>Equation:</strong> <span class="mono eq-text" style="color:${color}"></span></div>
+  <div class="note">Click on the phase canvas to set (y(0), y'(0)).</div>`;
+
+  // Phase card with aside
+  const phaseCard=document.createElement('div'); phaseCard.className='card';
+  phaseCard.innerHTML=`<h3>${label} — phase plane (y, y')</h3>`;
+  const phasePane=document.createElement('div'); phasePane.className='pane';
+  const {canvas:phaseCanvas,ctx:phaseCtx}=makeHiDPICanvas(420,420);
+  const phaseAside=document.createElement('div'); phaseAside.className='aside';
+  phaseAside.innerHTML = `
+    <h4>Linear analysis</h4>
+    <div class="kv">
+      <b>D = p² − 4q</b><span class="mono d-val"></span>
+      <b>λ₁, λ₂</b><span class="mono lam-val"></span>
+      <b>trace(A) = −p</b><span class="mono tr-val"></span>
+      <b>det(A) = q</b><span class="mono det-val"></span>
+      <b>type</b><span class="type-val"></span>
+    </div>
+    <span class="tag extra-val"></span>
+    <hr style="border:none;border-top:1px solid var(--panel-border);margin:8px 0" />
+    <h4>Basis (solutions)</h4>
+    <div class="kv">
+      <b>y₁(t)</b><span class="mono y1-val"></span>
+      <b>y₂(t)</b><span class="mono y2-val"></span>
+    </div>
+    <div style="margin-top:8px;font-size:12px;color:#777;">
+      <span style="border-bottom:2px solid ${color};padding-bottom:1px;">eigenline stable</span>,
+      <span style="border-bottom:2px dashed ${color};padding-bottom:1px;">eigenline unstable</span>
+    </div>
+  `;
+  phasePane.appendChild(phaseCanvas); phasePane.appendChild(phaseAside); phaseCard.appendChild(phasePane);
+
+  // detX card with aside
+  const detCard=document.createElement('div'); detCard.className='card';
+  detCard.innerHTML=`<h3>${label} — det X(t) vs Liouville</h3>`;
+  const detPane=document.createElement('div'); detPane.className='pane';
+  const {canvas:detCanvas,ctx:detCtx}=makeHiDPICanvas(420,220);
+  const detAside=document.createElement('div'); detAside.className='aside';
+  detAside.innerHTML = `
+    <h4>Wronskian</h4>
+    <div class="kv">
+      <b>Formula</b><span class="mono">det X(t) = det X(0) · e<sup>−p t</sup></span>
+      <b>Area rate</b><span class="mono">d/dt log det X = −p</span>
+    </div>
+  `;
+  detPane.appendChild(detCanvas); detPane.appendChild(detAside); detCard.appendChild(detPane);
+
+  // Legend
+  const legend=document.createElement('div'); legend.className='legend';
+  legend.innerHTML=`<span style="color:${color}"><span class="chip" style="background:${color}"></span> det X(t) (numeric)</span>
+  <span style="color:${color}"><span class="chip dash" style="color:${color}"></span> Liouville prediction</span>`;
+  detCard.appendChild(legend);
+
+  col.appendChild(ctl); col.appendChild(phaseCard); col.appendChild(detCard); parent.appendChild(col);
+
+  // state + element refs
+  const eqEl=ctl.querySelector('.eq-text');
+  const dEl=phaseAside.querySelector('.d-val');
+  const lamEl=phaseAside.querySelector('.lam-val');
+  const trEl=phaseAside.querySelector('.tr-val');
+  const detAEl=phaseAside.querySelector('.det-val');
+  const typeEl=phaseAside.querySelector('.type-val');
+  const extraEl=phaseAside.querySelector('.extra-val');
+  const y1El=phaseAside.querySelector('.y1-val');
+  const y2El=phaseAside.querySelector('.y2-val');
+
+  const state={p,q,color,grid:20,tMax:10,dt:0.04,fps:24,yMin:-2,yMax:2,vMin:-2,vMax:2,ic:[1.2,0.0],dataTraj:null,dataDet:null,frameIndex:1};
+
+  function updateStyles(){
+    eqEl.style.color = state.color;
+    [phaseAside, detAside].forEach(a=>{a.style.borderLeft = `4px solid ${state.color}`;});
+    legend.querySelectorAll('span').forEach(s=>s.style.color=state.color);
+    legend.querySelector('.chip').style.background=state.color;
+  }
+
+  function updateInfo(){
+    const {D,tr,det,type,stab} = classify(state.p,state.q);
+    dEl.textContent = fmt(D);
+    trEl.textContent = fmt(tr);
+    detAEl.textContent = fmt(det);
+    // eigenvalues
+    if (D>=0){
+      const s=Math.sqrt(Math.max(0,D));
+      const l1=(-state.p + s)/2, l2=(-state.p - s)/2;
+      lamEl.textContent = `${fmt(l1)}, ${fmt(l2)}`;
+      extraEl.textContent = '';
+    } else {
+      const alpha = -state.p/2, beta = Math.sqrt(-D)/2;
+      lamEl.textContent = `${fmt(alpha)} ± i ${fmt(beta)}`;
+      extraEl.textContent = `β = ${fmt(beta)} (oscillation frequency)`;
+    }
+    typeEl.textContent = `${type} — ${stab}`;
+    typeEl.style.color = state.color;
+
+    // Basis solutions
+    const basis = basisText(state.p, state.q);
+    y1El.innerHTML = basis.y1;
+    y2El.innerHTML = basis.y2;
+  }
+
+  function updateEquation(){ eqEl.textContent = eqString(state.p, state.q); }
+
+  function recompute(){
+    state.dataTraj=integrate(state.p,state.q,state.ic,state.tMax,state.dt);
+    state.dataDet=fundamentalDet(state.p,state.q,state.tMax,state.dt);
+    state.frameIndex=1; updateEquation(); updateInfo(); draw(1);
+  }
+
+  function draw(frame){
+    const {yMin,yMax,vMin,vMax}=state;
+    const tr=state.dataTraj||{t:[],yy:[],vv:[]};
+    const det=state.dataDet||{t:[],detNum:[],detPred:[]};
+    const count=Math.min(frame,tr.yy.length);
+
+    // phase
+    clear(phaseCtx,420,420);
+    drawAxes(phaseCtx,420,420,yMin,yMax,vMin,vMax,"y (position)","y\u2032 (velocity)");
+    drawField(phaseCtx,420,420,state.p,state.q,yMin,yMax,vMin,vMax,state.grid,'#7f7f7f');
+    drawNull(phaseCtx,420,420,state.p,state.q,yMin,yMax,vMin,vMax);
+    // NEW: draw eigenlines (after nullclines, before trajectory)
+    drawEigenlines(phaseCtx,420,420,state.p,state.q,yMin,yMax,vMin,vMax,state.color);
+    polyline(phaseCtx,tr.yy,tr.vv,count,420,420,yMin,yMax,vMin,vMax,state.color,null,2.5);
+    if(count>=1){
+      const [px,py]=toPix(tr.yy[count-1]??state.ic[0], tr.vv[count-1]??state.ic[1],420,420,yMin,yMax,vMin,vMax);
+      phaseCtx.fillStyle=state.color; phaseCtx.beginPath(); phaseCtx.arc(px,py,4,0,Math.PI*2); phaseCtx.fill();
+    }
+
+    // detX
+    clear(detCtx,420,220);
+    const dmin=Math.min(...det.detNum,...det.detPred), dmax=Math.max(...det.detNum,...det.detPred);
+    const pad=0.05*((dmax-dmin)||1);
+    drawAxes(detCtx,420,220,0,state.tMax,dmin-pad,dmax+pad,"time t","det X(t) (Wronskian)");
+    polyline(detCtx,det.t,det.detNum,count,420,220,0,state.tMax,dmin-pad,dmax+pad,state.color,null,2.4);
+    polyline(detCtx,det.t,det.detPred,count,420,220,0,state.tMax,dmin-pad,dmax+pad,state.color,[8,5],2.4);
+  }
+
+  // inputs
+  const pInput=ctl.querySelector('.p-input'), qInput=ctl.querySelector('.q-input'),
+        gridInput=ctl.querySelector('.grid-input'), colorInput=ctl.querySelector('.color-input');
+
+  pInput.addEventListener('change',()=>{state.p=parseFloat(pInput.value);recompute(); if (AUTOPLAY) togglePlay(true);});
+  qInput.addEventListener('change',()=>{state.q=parseFloat(qInput.value);recompute(); if (AUTOPLAY) togglePlay(true);});
+  gridInput.addEventListener('input',()=>{state.grid=parseInt(gridInput.value,10);draw(state.frameIndex);});
+  colorInput.addEventListener('input',()=>{state.color=colorInput.value; updateStyles(); draw(state.frameIndex);});
+  phaseCanvas.addEventListener('click',ev=>{
+    const r=phaseCanvas.getBoundingClientRect(); const px=ev.clientX-r.left, py=ev.clientY-r.top;
+    const [y,v]=fromPix(px,py,420,420,state.yMin,state.yMax,state.vMin,state.vMax);
+    state.ic=[y,v]; recompute();
+  });
+
+  // public API
+  updateStyles();
+  return {
+    setTime(dt,tMax){state.dt=dt;state.tMax=tMax;recompute();},
+    setFps(f){state.fps=f;},
+    resetIC(){state.ic=[1.2,0.0];recompute();},
+    setPQ(p,q){state.p=p;state.q=q;pInput.value=p;qInput.value=q;recompute(); if (AUTOPLAY) togglePlay(true);},
+    drawNext(){state.frameIndex=Math.min(state.frameIndex+1,(state.dataTraj?.t.length||1)-1);draw(state.frameIndex);return state.frameIndex;},
+    drawInitial(){recompute();}
+  };
+}
+
+/* ===== App bootstrap ===== */
+const grid=document.getElementById('grid');
+const css=getComputedStyle(document.documentElement);
+const cols=[
+  Column(grid,{label:'Underdamped',color:css.getPropertyValue('--blue').trim(), p:0.6,q:1.0}),
+  Column(grid,{label:'Overdamped', color:css.getPropertyValue('--red').trim(),  p:3.0,q:1.0}),
+  Column(grid,{label:'Saddle',     color:css.getPropertyValue('--green').trim(),p:0.6,q:-1.0}),
+];
+cols.forEach(c=>c.drawInitial());
+
+// timeline controls
+let playing=false, rafId=null;
+const tMaxEl=document.getElementById('tMax');
+const dtEl=document.getElementById('dt');
+function stepOnce(){
+  let done=0;
+  for(const c of cols){
+    const idx=c.drawNext();
+    const maxIdx=Math.floor(parseFloat(tMaxEl.value)/parseFloat(dtEl.value));
+    if(idx>=maxIdx-1) done++;
+  }
+  if(done===cols.length) togglePlay(false);
+}
+function loop(){
+  stepOnce();
+  const fps=parseInt(document.getElementById('fps').value,10);
+  setTimeout(()=>{ if(playing) rafId=requestAnimationFrame(loop); }, Math.max(0,1000/fps-4));
+}
+function togglePlay(on){
+  playing=(on!==undefined)?on:!playing;
+  document.getElementById('playPause').textContent=playing?'⏸ Pause':'▶ Play';
+  if(playing) loop(); else cancelAnimationFrame(rafId);
+}
+document.getElementById('playPause').addEventListener('click',()=>togglePlay());
+document.getElementById('resetAll').addEventListener('click',()=>{togglePlay(false);cols.forEach(c=>c.resetIC());});
+tMaxEl.addEventListener('change',()=>{const tMax=parseFloat(tMaxEl.value),dt=parseFloat(dtEl.value);cols.forEach(c=>c.setTime(dt,tMax));});
+dtEl.addEventListener('change',()=>{const tMax=parseFloat(tMaxEl.value),dt=parseFloat(dtEl.value);cols.forEach(c=>c.setTime(dt,tMax));});
+document.getElementById('fps').addEventListener('change',()=>{const f=parseInt(document.getElementById('fps').value,10);cols.forEach(c=>c.setFps(f));});
+document.querySelectorAll('.presets button').forEach(btn=>{
+  btn.addEventListener('click',()=>{cols[0].setPQ(parseFloat(btn.dataset.p1),parseFloat(btn.dataset.q1));
+    cols[1].setPQ(parseFloat(btn.dataset.p2),parseFloat(btn.dataset.q2));
+    cols[2].setPQ(parseFloat(btn.dataset.p3),parseFloat(btn.dataset.q3));});
+});
+
+/* auto-start */
+if (AUTOPLAY) setTimeout(()=>togglePlay(true), 0);
+</script>
+</body>
+</html>
