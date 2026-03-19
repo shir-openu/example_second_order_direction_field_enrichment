@@ -418,6 +418,15 @@ document.querySelectorAll('.presets button').forEach(btn=>{
 
 /* auto-start */
 if (AUTOPLAY) setTimeout(()=>togglePlay(true), 0);
+
+/* === postMessage listener for external preset cycling === */
+window.addEventListener('message', function(e) {
+  if (e.data && e.data.action === 'clickPreset' && typeof e.data.index === 'number') {
+    var presetBtns = document.querySelectorAll('.presets button');
+    var idx = e.data.index % presetBtns.length;
+    if (presetBtns[idx]) presetBtns[idx].click();
+  }
+});
 </script>
 </body>
 </html>
